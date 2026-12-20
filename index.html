@@ -274,6 +274,7 @@ async function ready(){
   const g=document.getElementById('gate');if(g)g.remove();
   return db;
 }
+if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 window.HOMIE={sb,db,ready,signIn,gToken,gList,claimInbox,email:async()=>((await sb.auth.getSession()).data.session||{}).user?.email||''};
 })();
 
