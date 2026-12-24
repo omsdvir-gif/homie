@@ -171,6 +171,9 @@ button.cat{width:100%;background:none;border-width:0 0 1px;border-style:solid;bo
 #gate .glogo{width:72px;height:72px;border-radius:22px;background:#7c5cff;color:#fff;font:700 36px/72px Inter,sans-serif}
 #gate h1{margin:0;font-size:26px}#gate p{margin:0;color:#666;line-height:1.45}
 #gate .btn{min-width:220px}
+#pushbar{position:fixed;left:12px;right:12px;bottom:calc(92px + env(safe-area-inset-bottom,0px));z-index:40;display:flex;align-items:center;gap:10px;background:#fff;border-radius:18px;padding:12px 12px 12px 16px;box-shadow:0 8px 30px rgba(20,20,40,.16);font-family:Inter,system-ui,sans-serif}
+#pushbar div{flex:1;display:grid;gap:2px;font-size:14px}#pushbar span{color:#666;font-size:12.5px}
+#pushbar .btn{padding:9px 14px}#pushbar .ghost{border:0;background:none;font-size:16px;color:#888;padding:6px}
 .gconn{border:0;background:none;color:#7c5cff;font:inherit;font-weight:600;padding:0;cursor:pointer}
 </style>
 </head>
@@ -255,6 +258,40 @@ async function gList(calId,timeMin,timeMax){
 }
 async function claimInbox(){const {data,error}=await sb.rpc('claim_inbox');if(error)throw error;return data||[]}
 
+
+/* Notifications: subscribe this phone and save it in Supabase */
+const VAPID='BJ6l_8wxDbKf7yc6A-ouwsoluyXnnp9jte6QmBhqMtdyo5v22jIMC3eM-uVUUyZUQA2h-bu-fDGRPS5Hj9o1uu8';
+const b64u=s=>{const p='='.repeat((4-s.length%4)%4);const r=atob((s+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(r,c=>c.charCodeAt(0))};
+const pushOK=()=>'serviceWorker'in navigator&&'PushManager'in window&&'Notification'in window;
+async function saveSub(sub){const j=sub.toJSON();const email=((await sb.auth.getSession()).data.session||{}).user?.email||'';
+  const {error}=await sb.from('push_subs').upsert({endpoint:j.endpoint,p256dh:j.keys.p256dh,auth:j.keys.auth,email});if(error)throw error}
+async function currentSub(){if(!pushOK())return null;const r=await navigator.serviceWorker.ready;return r.pushManager.getSubscription()}
+async function enablePush(){
+  if(!pushOK())throw new Error('unsupported');
+  const perm=await Notification.requestPermission();if(perm!=='granted')throw new Error('denied');
+  const r=await navigator.serviceWorker.ready;
+  const sub=(await r.pushManager.getSubscription())||await r.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(VAPID)});
+  await saveSub(sub);return sub}
+async function testPush(){const {data,error}=await sb.functions.invoke('push-send',{body:{title:'Homie notifications are on',body:'You’ll get reminders for pick-ups, clubs, events and tasks here.',tag:'test'}});if(error)throw error;return data}
+function pushBar(){
+  if(!pushOK())return;
+  const show=async()=>{
+    const sub=await currentSub().catch(()=>null);
+    if(sub){saveSub(sub).catch(()=>{});return}
+    if(Notification.permission==='denied')return;
+    try{if(sessionStorage.getItem('homie.pushLater'))return}catch(_){}
+    const bar=document.createElement('div');bar.id='pushbar';
+    bar.innerHTML='<div><b>Get reminders on this phone</b><span>Pick-ups, clubs, events and tasks.</span></div><button class="btn" id="pbOn">Turn on</button><button class="ghost" id="pbLater" aria-label="Not now">✕</button>';
+    document.body.append(bar);
+    bar.querySelector('#pbLater').onclick=()=>{try{sessionStorage.setItem('homie.pushLater','1')}catch(_){}bar.remove()};
+    bar.querySelector('#pbOn').onclick=async e=>{const b=e.target;b.disabled=true;b.textContent='…';
+      try{await enablePush();bar.remove();testPush().catch(()=>{})}
+      catch(err){b.disabled=false;b.textContent='Turn on';
+        bar.querySelector('span').textContent=String(err.message)==='denied'?'Notifications are blocked. Allow them in the app’s Android settings.':'Couldn’t turn them on. Try again.'}};
+  };
+  setTimeout(show,1200);
+}
+
 /* sign-in screen */
 function gate(msg,showBtn){
   let g=document.getElementById('gate');
@@ -272,10 +309,11 @@ async function ready(){
   if(error){gate('Can’t reach Homie right now. Check your connection and reopen the app.',0);return null}
   if(!ok){gate((session.user.email||'This account')+' isn’t part of this household.',2);return null}
   const g=document.getElementById('gate');if(g)g.remove();
+  pushBar();
   return db;
 }
 if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
-window.HOMIE={sb,db,ready,signIn,gToken,gList,claimInbox,email:async()=>((await sb.auth.getSession()).data.session||{}).user?.email||''};
+window.HOMIE={sb,db,ready,signIn,gToken,gList,claimInbox,enablePush,testPush,email:async()=>((await sb.auth.getSession()).data.session||{}).user?.email||''};
 })();
 
 </script>
